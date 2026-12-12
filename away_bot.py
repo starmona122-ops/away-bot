@@ -172,10 +172,14 @@ async def auto_reply(event):
 async def main():
     await bot.start(bot_token=BOT_TOKEN)
     await user.connect()
-    if await user.is_user_authorized():
-        await bot.send_message(OWNER_ID, "Bot chalu ✅ (login already hai)")
-    else:
-        await bot.send_message(OWNER_ID, "Bot chalu ✅ Pehle /login karo.")
+    try:
+        if await user.is_user_authorized():
+            await bot.send_message(OWNER_ID, "Bot chalu ✅ (login already hai)")
+        else:
+            await bot.send_message(OWNER_ID, "Bot chalu ✅ Pehle /login karo.")
+    except Exception as e:
+        print("Startup msg nahi gaya (pehle bot ko /start bhejo):", e)
+    print("Bot running...")
     await bot.run_until_disconnected()
 
 
