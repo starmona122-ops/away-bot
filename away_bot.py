@@ -8,7 +8,8 @@ Bot commands (sirf owner):
   /on  /off     -> away chalu / band
   /status       -> sab kuch dekho
   /clearphoto   -> photo hata do
-  /session      -> session string (backup, hosting reset ho to env me SESSION_STRING me daal sakte ho)
+  /session      -> session string (backup)
+  /debug        -> DM aane pe bot batayega kya hua
   Photo + caption bhejo -> photo + text set
   Sirf text bhejo       -> text update
 """
@@ -26,7 +27,7 @@ API_HASH = os.environ["API_HASH"]
 BOT_TOKEN = os.environ["BOT_TOKEN"]
 OWNER_ID = int(os.environ["OWNER_ID"])
 
-COOLDOWN_HOURS = 6
+COOLDOWN_SECONDS = 0  # 0 = har msg pe reply
 STATE_FILE = "state.json"
 PHOTO_FILE = "away_photo.jpg"
 DEFAULT_TEXT = "Hey! Main abhi offline hoon, thodi der me reply karunga."
@@ -51,6 +52,16 @@ user = TelegramClient(StringSession(saved_session), API_ID, API_HASH)
 bot = TelegramClient(StringSession(), API_ID, API_HASH)
 
 login = {"step": None, "phone": None, "hash": None}
+
+
+# ---------------- Debug: galat OWNER_ID pakadne ke liye ----------------
+@bot.on(events.NewMessage(incoming=True, func=lambda e: e.is_private and e.sender_id != OWNER_ID))
+async def not_owner(event):
+    await event.reply(
+        f"Tumhari id: {event.sender_id}\n"
+        f"OWNER_ID abhi: {OWNER_ID}\n"
+        "Dono alag hain to hosting me OWNER_ID ki value upar wali id se badlo aur redeploy karo."
+    )
 
 
 # ---------------- Control bot ----------------
@@ -92,7 +103,7 @@ async def control(event):
 
     if txt == "/start":
         await event.reply(
-            "Commands: /login /on /off /status /clearphoto /session\n"
+            "Commands: /login /on /off /status /clearphoto /session /debug\n"
             "Photo+caption bhejo to away message set ho jayega."
         )
     elif txt == "/login":
@@ -117,6 +128,10 @@ async def control(event):
         state["has_photo"] = False
         save()
         await event.reply("Photo hata di.")
+    elif txt == "/debug":
+        state["debug"] = not state.get("debug", False)
+        save()
+        await event.reply(f"Debug {'ON' if state['debug'] else 'OFF'}. Ab DM aane pe main bataunga kya hua.")
     elif txt == "/session":
         s = state.get("session") or "Abhi login nahi hai."
         await event.reply(f"{s}\n\n(Kisi ko mat dena)")
@@ -151,22 +166,44 @@ async def finish_login():
 # ---------------- Auto reply (tumhare account se) ----------------
 @user.on(events.NewMessage(incoming=True, func=lambda e: e.is_private))
 async def auto_reply(event):
-    if not state["on"]:
-        return
-    sender = await event.get_sender()
-    if sender is None or getattr(sender, "bot", False) or sender.id == OWNER_ID:
-        return
+    async def dbg(msg):
+        print("DBG:", msg)
+        if state.get("debug"):
+            try:
+                await bot.send_message(OWNER_ID, "🔍 " + msg)
+            except Exception:
+                pass
 
-    now = time.time()
-    if now - state["replied"].get(str(sender.id), 0) < COOLDOWN_HOURS * 3600:
-        return
-    state["replied"][str(sender.id)] = now
-    save()
+    try:
+        await dbg(f"DM aaya (id {event.sender_id}), away={'ON' if state['on'] else 'OFF'}")
+        if not state["on"]:
+            await dbg("Skip: away OFF hai, /on karo")
+            return
+        sender = await event.get_sender()
+        if sender is None:
+            await dbg("Skip: sender nahi mila")
+            return
+        if getattr(sender, "bot", False):
+            await dbg("Skip: sender bot hai")
+            return
+        if sender.id == OWNER_ID:
+            await dbg("Skip: ye tumhari apni id hai, dusre account se msg karo")
+            return
 
-    if state["has_photo"] and os.path.exists(PHOTO_FILE):
-        await user.send_file(event.chat_id, PHOTO_FILE, caption=state["text"])
-    else:
-        await user.send_message(event.chat_id, state["text"])
+        now = time.time()
+        if now - state["replied"].get(str(sender.id), 0) < COOLDOWN_SECONDS:
+            await dbg("Skip: cooldown")
+            return
+        state["replied"][str(sender.id)] = now
+        save()
+
+        if state["has_photo"] and os.path.exists(PHOTO_FILE):
+            await user.send_file(event.chat_id, PHOTO_FILE, caption=state["text"])
+        else:
+            await user.send_message(event.chat_id, state["text"])
+        await dbg("Reply bhej diya ✅")
+    except Exception as e:
+        await dbg(f"ERROR: {e}")
 
 
 async def main():
